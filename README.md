@@ -8,5 +8,6 @@
 <a href="https://github.com/kevangol?tab=repositories"><img src="./assets/projects.svg" width="100%" alt="Side quests: my public repositories with stars, last push and languages" /></a>
 <img src="./assets/missions.svg" width="100%" alt="Current missions: enhancing my TypeScript skills; exploring microservices architecture; contributing to open-source projects; building my personal portfolio of innovative web applications" />
 <a href="https://www.kevangol.com"><img src="./assets/coop.svg" width="100%" alt="Co-op mode: I'm always excited to work on challenging and creative projects. Whether you need a contributor for your open-source project, a freelance developer, or just want to chat about code, reach out at www.kevangol.com. Code is like humor. When you have to explain it, it's bad, said Cory House." /></a>
+<img src="./assets/game.svg" width="100%" alt="Bonus stage, an auto-playing pixel platformer demo: my sprite runs through the level, stomps bugs, bumps code blocks for coins, jumps over gaps and walks into the SHIP IT portal" />
 
 </div>

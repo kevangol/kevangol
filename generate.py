@@ -184,6 +184,7 @@ FONT = {
     ":": "..... .##.. .##.. ..... .##.. .##.. .....", "!": "..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#..",
     "?": ".###. #...# ....# ...#. ..#.. ..... ..#..", "/": "....# ....# ...#. ..#.. .#... #.... #....",
     "+": "..... ..#.. ..#.. ##### ..#.. ..#.. .....", "&": ".##.. #..#. #.#.. .#... #.#.# #..#. .##.#",
+    "{": "..##. .#... .#... #.... .#... .#... ..##.", "}": ".##.. ...#. ...#. ....# ...#. ...#. .##..",
     ",": "..... ..... ..... ..... .##.. ..#.. .#...", " ": ". . . . . . .",
 }
 HEART = ".#.#. ##### ##### .###. ..#..".split()
@@ -537,6 +538,112 @@ def coop(p):
         "CO-OP MODE", "MULTIPLAYER · OPEN LOBBY")
 
 
+BUG1 = ["#......#", ".#....#.", "..####..", ".##..##.", "########", "########", "#.#..#.#"]
+BUG2 = ["#......#", ".#....#.", "..####..", ".##..##.", "########", "########", ".#.##.#."]
+BUG_EYES = ["........", "........", "........", "..#..#..", "........", "........", "........"]
+CLOUD = ["...####.....", ".########.##", "############", ".##########."]
+
+
+def game(p, img):
+    """Auto-playing side-scroller demo. Everything is timed from one clock so jumps line up with obstacles."""
+    T, F = 16.0, .84                       # loop length (s), share of it spent scrolling
+    SX, Y0, Y1, GY = 24, 66, 300, 268      # scene left, top, bottom, ground line
+    VW, HX, HH, JH, DJ = 792, 170, 48, 64, .72   # view width, hero x in view, hero height, jump height, jump time
+    G = 2500                               # goal portal (world x)
+    D = G - 30 - HX                        # scroll distance
+    v = D / (T * F)                        # px per second
+    WW = D + VW
+    pc = lambda t: f"{max(0, min(100, t / T * 100)):.3f}"
+    when = lambda wx: (wx - HX - 14) / v  # time the hero's centre reaches world x
+    pits = [(1080, 1160), (2080, 2160)]
+    bugs = [560, 1700, 1880, 2300]
+    blocks = [(820, True), (1380, False), (1412, True), (1444, False)]
+    jumps = [(b - 50, "stomp", b) for b in bugs] + [(820 + 14, "bump", 820), (1412 + 14, "bump", 1412)] + [((a + b) / 2, "pit", a) for a, b in pits]
+    jumps.sort()
+
+    css, world_ = [], []
+    # hero vertical motion: a parabola sampled at five points per jump
+    pts = [(0, 0)]
+    for xc, kind, ox in jumps:
+        ts = when(xc) - DJ / 2
+        pts += [(ts, 0), (ts + DJ * .25, -JH * .75), (ts + DJ * .5, -JH), (ts + DJ * .75, -JH * .75), (ts + DJ, 0)]
+    pts.append((T, 0))
+    css.append("@keyframes hy{" + "".join(f"{pc(t)}%{{transform:translateY({y:.1f}px)}}" for t, y in pts) + "}")
+    end = T * F
+    css.append(f"@keyframes hx{{0%,{pc(end)}%{{transform:translateX(0);opacity:1}}{pc(end+.9)}%{{transform:translateX(52px);opacity:1}}{pc(end+1.2)}%,100%{{transform:translateX(52px);opacity:0}}}}")
+    css.append(f"@keyframes ws{{0%{{transform:translateX(0)}}{pc(end)}%,100%{{transform:translateX(-{D}px)}}}}")
+    for k, f in (("ws1", .25), ("ws2", .5)):
+        css.append(f"@keyframes {k}{{0%{{transform:translateX(0)}}{pc(end)}%,100%{{transform:translateX(-{D*f:.0f}px)}}}}")
+    css.append("@keyframes fo{0%{opacity:1}2%,96%{opacity:0}100%{opacity:1}}")
+    css.append(f"@keyframes sc{{0%,{pc(end+1.1)}%{{opacity:0}}{pc(end+1.3)}%,95%{{opacity:1}}100%{{opacity:0}}}}")
+
+    # ground with pits
+    segs, x = [], 0
+    for a, b in pits: segs.append((x, a)); x = b
+    segs.append((x, WW + 40))
+    for a, b in segs:
+        world_.append(f'<rect x="{SX+a}" y="{GY}" width="{b-a}" height="{Y1-GY+4}" fill="url(#brick)"/><rect x="{SX+a}" y="{GY}" width="{b-a}" height="4" fill="{A}"/>')
+    # start sign and some scenery
+    world_.append(f'<rect x="{SX+96}" y="{GY-40}" width="4" height="40" fill="{MUTED}"/><path d="{notch(SX+70, GY-62, 56, 24, 4)}" fill="{B}"/>{ptext("START", SX+98, GY-56, 1.6, BG, "middle")}')
+    for i, (a, b) in enumerate(pits):
+        world_.append(f'<g class="blink" style="animation-delay:{i*.5}s">{ptext("!", SX+a-40, GY-30, 2, GOLD)}</g>')
+    # blocks and their coins
+    for i, (bx, has) in enumerate(blocks):
+        by = GY - HH - JH - 28
+        world_.append(f'<g class="bk{i}"><path d="{notch(SX+bx, by, 28, 28, 3)}" fill="{GOLD}" stroke="#b8860b" stroke-width="2"/>{ptext("{}", SX+bx+14, by+7, 2, "#7a4a00", "middle")}</g>')
+        if has:
+            tp = when(bx + 14)
+            css.append(f"@keyframes bk{i}{{0%,{pc(tp-.01)}%,{pc(tp+.18)}%,100%{{transform:translateY(0)}}{pc(tp+.08)}%{{transform:translateY(-6px)}}}}.bk{i}{{animation:bk{i} {T}s linear infinite}}")
+            css.append(f"@keyframes cn{i}{{0%,{pc(tp)}%{{opacity:0;transform:translateY(0)}}{pc(tp+.05)}%{{opacity:1}}{pc(tp+.45)}%{{opacity:1;transform:translateY(-38px)}}{pc(tp+.7)}%,100%{{opacity:0;transform:translateY(-46px)}}}}.cn{i}{{animation:cn{i} {T}s linear infinite}}")
+            world_.append(f'<g class="cn{i}" opacity="0">{coin(SX+bx+7, by-18, 2)}</g>')
+    # bugs that get stomped
+    for i, bx in enumerate(bugs):
+        ts = when(bx)
+        css.append(f"@keyframes bg{i}{{0%,{pc(ts)}%{{transform:scaleY(1);opacity:1}}{pc(ts+.08)}%{{transform:scaleY(.25);opacity:1}}{pc(ts+.5)}%,100%{{transform:scaleY(.25);opacity:0}}}}"
+                   f".bg{i}{{transform-box:fill-box;transform-origin:center bottom;animation:bg{i} {T}s linear infinite}}"
+                   f"@keyframes pt{i}{{0%,{pc(ts)}%{{opacity:0;transform:translateY(0)}}{pc(ts+.05)}%{{opacity:1}}{pc(ts+.8)}%,100%{{opacity:0;transform:translateY(-30px)}}}}.pt{i}{{animation:pt{i} {T}s linear infinite}}")
+        x0, y0 = SX + bx - 12, GY - 21
+        world_.append(f'<g class="bg{i}"><g class="f1">{sprite(BUG1, x0, y0, 3, "#a77bff")}</g><g class="f2">{sprite(BUG2, x0, y0, 3, "#a77bff")}</g>{sprite(BUG_EYES, x0, y0, 3, INK)}</g>'
+                      f'<g class="pt{i}" opacity="0">{ptext("+100", SX+bx, GY-56, 1.6, INK, "middle")}</g>')
+    # goal portal
+    world_.append(f'<path d="{notch(SX+G, GY-96, 44, 96, 6)}" fill="{mix(B, BG, .6)}" stroke="{B}" stroke-width="3"/>'
+                  + "".join(f'<rect class="pl" style="animation-delay:{k*.15:.2f}s" x="{SX+G+8}" y="{GY-86+k*14}" width="28" height="6" fill="{B}"/>' for k in range(6))
+                  + f'{ptext("SHIP IT", SX+G+22, GY-118, 2, GOLD, "middle")}')
+
+    rnd = random.Random(11)
+    clouds = "".join(sprite(CLOUD, SX + x, rnd.randrange(Y0 + 30, Y0 + 90), 4, INK, ' fill-opacity=".12"') for x in range(40, int(WW * .25) + VW, 230))
+    hills = ""
+    for x in range(0, int(WW * .5) + VW, 180):
+        w, h = rnd.choice(((120, 40), (160, 60), (100, 30)))
+        hills += f'<path d="M{SX+x} {GY}V{GY-h*.5}H{SX+x+w*.15}V{GY-h*.8}H{SX+x+w*.3}V{GY-h}H{SX+x+w*.7}V{GY-h*.8}H{SX+x+w*.85}V{GY-h*.5}H{SX+x+w}V{GY}Z" fill="{mix(B, BG, .82)}"/>'
+    stars = "".join(f'<rect class="tw" style="animation-delay:{rnd.random()*2:.2f}s" x="{rnd.randrange(30, 810)}" y="{rnd.randrange(Y0+24, Y0+110)}" width="2" height="2" fill="{INK}" fill-opacity=".6"/>' for _ in range(40))
+    tok = pixelate(img, 14, 28)
+    hero = (f'<g transform="translate({SX+HX} {GY-HH})"><g class="hx"><g class="hy">'
+            f'<path d="{notch(-2, -2, 32, 32, 4)}" fill="{BG}" stroke="{GOLD}" stroke-width="2"/><image x="0" y="0" width="28" height="28" href="{tok}" style="image-rendering:pixelated"/>'
+            f'<rect x="5" y="30" width="18" height="11" fill="{A}"/><rect x="1" y="31" width="4" height="7" fill="{A}"/><rect x="23" y="31" width="4" height="7" fill="{A}"/>'
+            f'<g class="f1"><rect x="6" y="41" width="6" height="7" fill="{B}"/><rect x="16" y="41" width="6" height="7" fill="{B}"/></g>'
+            f'<g class="f2"><rect x="9" y="41" width="6" height="7" fill="{B}"/><rect x="13" y="41" width="6" height="5" fill="{B}"/></g></g></g></g>')
+    hud = (f'{ptext("KEVAN", 40, Y0+12, 2, A)}{coin(120, Y0+11, 2)}{ptext("X " + ("--" if p["sync"] else short(p["stars"])), 138, Y0+12, 2, INK)}'
+           f'{ptext("COMMITS " + ("--" if p["sync"] else short(p["contrib"])), 420, Y0+12, 2, INK, "middle")}'
+           f'{ptext("STAGE 1-1", 800, Y0+12, 2, GOLD, "end")}')
+    clear = (f'<g class="sc" opacity="0"><path d="{notch(250, 120, 340, 92, 8)}" fill="{BG}" fill-opacity=".85" stroke="{GOLD}" stroke-width="3"/>'
+             f'{ptext("STAGE CLEAR!", 420, 136, 4, GOLD, "middle")}{ptext("LOADING STAGE 1-2...", 420, 180, 2, INK, "middle")}</g>')
+    return card(316, f'''<defs><pattern id="brick" width="32" height="16" patternUnits="userSpaceOnUse"><rect width="32" height="16" fill="{mix(A, BG, .72)}"/>
+<path d="M0 .5H32M0 8.5H32M.5 0V8M16.5 8V16" stroke="{mix(A, BG, .45)}" stroke-width="1"/></pattern>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="{mix(BG, "#000000", .4)}"/><stop offset="1" stop-color="{mix(A, BG, .78)}"/></linearGradient>
+<clipPath id="stage"><path d="{notch(SX, Y0, VW, Y1 - Y0, 8)}"/></clipPath></defs>
+<g clip-path="url(#stage)"><rect x="{SX}" y="{Y0}" width="{VW}" height="{Y1-Y0}" fill="url(#sky)"/>{stars}
+<g class="ws1">{clouds}</g><g class="ws2">{hills}</g>
+<g class="ws">{"".join(world_)}</g>{hero}{clear}
+<rect class="fo" x="{SX}" y="{Y0}" width="{VW}" height="{Y1-Y0}" fill="#000" opacity="0"/></g>
+<path d="{notch(SX, Y0, VW, Y1 - Y0, 8)}" fill="none" stroke="{A}" stroke-opacity=".45" stroke-width="2"/>{hud}''',
+        "".join(css) + f".hy{{animation:hy {T}s linear infinite}}.hx{{animation:hx {T}s linear infinite}}.ws{{animation:ws {T}s linear infinite}}"
+        f".ws1{{animation:ws1 {T}s linear infinite}}.ws2{{animation:ws2 {T}s linear infinite}}.fo{{animation:fo {T}s linear infinite}}.sc{{animation:sc {T}s linear infinite}}"
+        ".f1{animation:fa .3s steps(1) infinite}.f2{animation:fb .3s steps(1) infinite}@keyframes fa{50%{opacity:0}}@keyframes fb{0%{opacity:0}50%{opacity:1}}"
+        ".pl{animation:pulse 1s steps(2) infinite}",
+        "BONUS STAGE", "AUTO-PLAY DEMO · SIT BACK AND WATCH")
+
+
 def streaks(weeks):
     days = [v for w in weeks for v in w]
     best = run = 0
@@ -586,6 +693,7 @@ def main():
     if CFG.get("bio"): cards["bio"] = bio(p, img)
     if CFG.get("missions"): cards["missions"] = missions(p)
     if CFG.get("coop"): cards["coop"] = coop(p)
+    cards["game"] = game(p, img)
     for name, svg in cards.items():
         (out / f"{name}.svg").write_text(svg, encoding="utf-8")
 
