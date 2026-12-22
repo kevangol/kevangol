@@ -1,0 +1,18 @@
+{
+  "name": "Kevan Gol",
+  "tagline": "Senior Software Engineer | MERN stack developer",
+  "status": "Open to collaboration",
+  "contact": "www.kevangol.com",
+  "accent": "#22e36b",
+  "accent2": "#14b8a6",
+  "chips": ["MongoDB", "Express.js", "React.js", "Node.js"],
+  "projects": [],
+  "skills": {
+    "Languages": ["JavaScript", "TypeScript", "HTML5", "CSS3", "Sass"],
+    "Frontend": ["React", "Redux", "Next.js", "Tailwind CSS"],
+    "Backend": ["Node.js", "Express.js", "RESTful APIs"],
+    "Database": ["MongoDB", "Mongoose", "SQL"],
+    "DevOps & Tools": ["Git", "GitHub", "Docker", "Heroku", "Netlify", "Vercel"],
+    "Others": ["Agile", "Unit Testing", "Swagger"]
+  }
+}
