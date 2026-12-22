@@ -2,19 +2,34 @@
 In GitHub Actions the username is detected automatically.
 Preview with sample data:  python generate.py --demo
 Cards without any stats:   python generate.py --placeholder
+Without GITHUB_TOKEN it reads public data (REST API + contribution calendar).
 """
-import base64, datetime as dt, io, json, math, os, random, sys, urllib.request
+import base64, datetime as dt, io, json, math, os, random, re, sys, urllib.request
 from html import escape
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 ROOT = Path(__file__).parent
 CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-A, B = CFG.get("accent") or "#22e36b", CFG.get("accent2") or "#14b8a6"
-GOLD, RED, INK, BG = "#ffd23f", "#ff4d6d", "#e6fff0", "#06080d"
-PALETTE = [A, B, GOLD, "#ff5fa2", "#5fb7ff", "#ff9f43"]
+A, B = CFG.get("accent") or "#ff3cac", CFG.get("accent2") or "#2de2e6"
+BG = CFG.get("background") or "#0b0518"
+
+
+def mix(c1, c2, t):
+    """Blend two hex colours: t=0 gives c1, t=1 gives c2."""
+    a, b = (tuple(int(c.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for c in (c1, c2))
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+GOLD, RED, INK, MUTED = "#ffd23f", "#ff5a4d", "#f4ecff", mix("#ffffff", B, .35)
+MUTED = mix(MUTED, BG, .3)
+PALETTE = [A, B, GOLD, "#a77bff", "#7dff8a", "#ff9f43"]
 LANG_COLORS = {"javascript": "#f1e05a", "typescript": "#3178c6", "html": "#e34c26", "html5": "#e34c26", "css": "#663399",
-               "css3": "#663399", "sass": "#a53b70", "scss": "#c6538c", "python": "#3572a5", "shell": "#89e051"}
+               "css3": "#663399", "sass": "#a53b70", "scss": "#c6538c", "python": "#3572a5", "shell": "#89e051",
+               "java": "#b07219", "go": "#00add8", "rust": "#dea584", "ruby": "#701516", "php": "#4f5d95", "c": "#555555",
+               "c++": "#f34b7d", "c#": "#178600", "jupyter notebook": "#da5b0b", "dockerfile": "#384d54", "vue": "#41b883",
+               "svelte": "#ff3e00", "kotlin": "#a97bff", "swift": "#f05138", "dart": "#00b4ab", "ejs": "#a91e50", "pug": "#a86454"}
+UA = {"User-Agent": "profile-cards"}
 MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace"
 W = 840
 
@@ -30,8 +45,10 @@ QUERY = """query($u:String!,$c:String){user(login:$u){
 def fetch():
     user = CFG.get("username") or os.environ.get("GITHUB_REPOSITORY_OWNER")
     token = os.environ.get("GITHUB_TOKEN")
-    if not user or not token:
-        sys.exit("Need GITHUB_TOKEN and a username (or use --demo).")
+    if not user:
+        sys.exit('Set "username" in config.json (or use --demo).')
+    if not token:
+        return fetch_public(user)
     u, repos, cur = None, [], None
     while True:
         req = urllib.request.Request(
@@ -49,6 +66,42 @@ def fetch():
         cur = page["repositories"]["pageInfo"]["endCursor"]
     u["repos"] = repos
     img = Image.open(io.BytesIO(urllib.request.urlopen(u["avatarUrl"], timeout=30).read()))
+    return u, img.convert("RGBA")
+
+
+def get(url, raw=False):
+    body = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30).read()
+    return body.decode() if raw else json.loads(body)
+
+
+def fetch_public(user):
+    """Same data without a token: public REST API plus the public contribution calendar.
+    Works for local runs (60 API calls an hour is plenty for a personal profile)."""
+    api = f"https://api.github.com/users/{user}"
+    me = get(api)
+    repos = []
+    for r in get(api + "/repos?per_page=100&type=owner&sort=pushed"):
+        if r["fork"] or r["private"]: continue
+        langs = sorted(get(r["languages_url"]).items(), key=lambda kv: -kv[1])[:4]
+        repos.append(dict(name=r["name"], description=r["description"], stargazerCount=r["stargazers_count"], pushedAt=r["pushed_at"],
+                          languages={"edges": [{"size": s, "node": {"name": l, "color": LANG_COLORS.get(l.lower())}} for l, s in langs]}))
+    repos.sort(key=lambda r: r["pushedAt"], reverse=True)  # most stars first, then most recently pushed
+    repos.sort(key=lambda r: -r["stargazerCount"])
+    html = get(f"https://github.com/users/{user}/contributions", raw=True)
+    counts = {k: 0 if v == "No" else int(v.replace(",", "")) for k, v in
+              re.findall(r'for="(contribution-day-component-\d+-\d+)"[^>]*>\s*(No|[\d,]+) contribution', html)}
+    cols = {}
+    for date, cid in re.findall(r'data-date="([\d-]+)" id="(contribution-day-component-(?:\d+)-(?:\d+))"', html):
+        row, col = map(int, cid.rsplit("-", 2)[1:])
+        cols.setdefault(col, []).append((row, counts.get(cid, 0)))
+    weeks = [{"contributionDays": [{"contributionCount": c} for _, c in sorted(cols[k])]} for k in sorted(cols)]
+    if not weeks:
+        sys.exit("Could not read the contribution calendar from github.com.")
+    total = sum(d["contributionCount"] for w in weeks for d in w["contributionDays"])
+    u = dict(login=me["login"], name=me["name"], bio=me["bio"], followers={"totalCount": me["followers"]},
+             contributionsCollection={"contributionCalendar": {"totalContributions": total, "weeks": weeks}},
+             repositories={"totalCount": me["public_repos"]}, repos=repos)
+    img = Image.open(io.BytesIO(urllib.request.urlopen(urllib.request.Request(me["avatar_url"], headers=UA), timeout=30).read()))
     return u, img.convert("RGBA")
 
 
@@ -209,7 +262,7 @@ def card(h, body, css="", title=None, tag=""):
 </defs>
 <style>
 text{{font-family:{MONO}}}
-.a{{fill:{A}}} .t{{fill:{INK}}} .m{{fill:#8fbfa3}} .g{{fill:{GOLD}}}
+.a{{fill:{A}}} .t{{fill:{INK}}} .m{{fill:{MUTED}}} .g{{fill:{GOLD}}}
 .d1{{animation:d1 9s ease-in-out infinite alternate}} .d2{{animation:d2 11s ease-in-out infinite alternate}}
 .run{{animation:run 7s linear infinite}}
 .in{{animation:in .6s steps(4) both}} .type{{animation:type 1.2s steps(16) both}}
@@ -269,7 +322,7 @@ def header(p, img):
 <path d="{notch(20, 22, 40, 22, 4)}" fill="{GOLD}"/>{ptext("P1", 40, 26, 2, BG, "middle")}
 <path d="{notch(46, 196, 140, 34, 5)}" fill="{BG}" stroke="{A}" stroke-width="2"/>{ptext("LV " + lvl, 116, 203, 3, A, "middle", ' class="pulse"' if p["sync"] else "")}
 <circle class="pulse" cx="{x0+4}" cy="40" r="4" fill="{A}"/><text x="{x0+14}" y="44" font-size="13" class="m in">@{e(p["login"])} · PLAYER 1 · ONLINE</text>
-{ptext(p["name"], x0 + px * .6, 60 + px * .6, px, "#0b3d2a")}{ptext(p["name"], x0, 60, px, A, attrs=' class="type"')}
+{ptext(p["name"], x0 + px * .6, 60 + px * .6, px, mix(A, BG, .7))}{ptext(p["name"], x0, 60, px, A, attrs=' class="type"')}
 <text x="{x0}" y="{78+7*px}" font-size="12" class="t in" style="animation-delay:.6s"><tspan class="g" font-weight="700">CLASS </tspan>{e(cut(p["tagline"], 50))}</text>
 {sprite(HEART, x0, 150, 3, RED)}<text x="{x0+22}" y="163" font-size="12" font-weight="700" fill="{RED}">HP</text>{bar(x0 + 48, 146, 200, 20, 1, RED, 10, .9)}
 <text x="{x0+258}" y="161" font-size="11" class="m">{e(cut(p["status"], 21))}</text>
@@ -301,7 +354,7 @@ def world(p, img):
     for gy in range(-6, 7):
         for gx in range(-6, 7):
             if gx * gx + gy * gy <= 38:
-                c = B if gx + gy < -2 else "#0e6b5a" if gx + gy < 4 else "#0a3d36"
+                c = B if gx + gy < -2 else mix(B, BG, .45) if gx + gy < 4 else mix(B, BG, .7)
                 planet += f'<rect x="{760+gx*4}" y="{98+gy*4}" width="4" height="4" fill="{c}"/>'
     ring = sprite(["#" * 24], 712, 102, 4, GOLD, ' fill-opacity=".55"') + sprite(["#" * 16], 728, 106, 4, GOLD, ' fill-opacity=".25"')
     def hills(base, amp, step, fill, seed):
@@ -320,8 +373,8 @@ def world(p, img):
     coins = "".join(f'<g class="pulse" style="animation-delay:{i*.4:.1f}s">{coin((x1+x2)/2 - 7, min(y1, y2) - 34, 2)}</g>' for i, ((x1, y1), (x2, y2)) in enumerate(zip(pts, pts[1:])))
     dur = 2 * len(pts)
     return card(364, f'''<clipPath id="scene"><path d="{notch(24, 66, 792, 264, 8)}"/></clipPath>
-<g clip-path="url(#scene)"><rect x="24" y="66" width="792" height="264" fill="#03050a"/>{stars}<g class="float">{planet}{ring}</g>
-{hills(292, 40, 16, "#0a1d19", 3)}{hills(314, 24, 12, "#0d2a20", 5)}</g>
+<g clip-path="url(#scene)"><rect x="24" y="66" width="792" height="264" fill="{mix(BG, "#000000", .45)}"/>{stars}<g class="float">{planet}{ring}</g>
+{hills(292, 40, 16, mix(B, BG, .85), 3)}{hills(314, 24, 12, mix(A, BG, .82), 5)}</g>
 <path d="{notch(24, 66, 792, 264, 8)}" fill="none" stroke="{A}" stroke-opacity=".35" stroke-width="2"/>
 <path d="{d}" fill="none" stroke="#000" stroke-opacity=".6" stroke-width="8"/>
 <path class="march" d="{d}" fill="none" stroke="{INK}" stroke-opacity=".55" stroke-width="4" stroke-dasharray="8 8"/>
@@ -413,6 +466,77 @@ def skills():
                 "INVENTORY", f"{total} ITEMS EQUIPPED")
 
 
+def lines_of(s, k):
+    """Word-wrap s into lines of at most k characters (no truncation)."""
+    out = [""]
+    for w in " ".join((s or "").split()).split():
+        if len(out[-1]) + len(w) + 1 <= k or not out[-1]: out[-1] = (out[-1] + " " + w).strip()
+        else: out.append(w)
+    return out
+
+
+ARROW = "##### .###. ..#..".split()
+
+
+def bio(p, img):
+    """RPG dialogue box: the character introduces themselves."""
+    cfg = CFG["bio"]
+    pic = pixelate(img, 28, 112)
+    intro = lines_of(cfg.get("intro"), 78)
+    y, body = 104, ""
+    for i, l in enumerate(intro):
+        body += f'<text x="180" y="{y}" font-size="13" class="t type" style="animation-delay:{.3+i*.5:.1f}s">{e(l)}</text>'; y += 20
+    y += 14
+    body += f'<text x="180" y="{y}" font-size="10" letter-spacing="2" class="g in" style="animation-delay:{.4+len(intro)*.5:.1f}s">PERKS UNLOCKED</text>'
+    for i, perk in enumerate(cfg.get("perks", [])):
+        y += 22; c = PALETTE[i % len(PALETTE)]
+        body += (f'<g class="in" style="animation-delay:{.6+len(intro)*.5+i*.2:.1f}s">{sprite(GEM, 180, y - 9, 2, c)}'
+                 f'<text x="196" y="{y}" font-size="12.5" class="t">{e(cut(perk, 84))}</text></g>')
+    box = y + 22 - 74
+    h = max(74 + box, 250) + 18
+    return card(h, f'''<path d="{notch(28, 74, 124, 124, 6)}" fill="#000" stroke="{GOLD}" stroke-width="3"/>
+<image x="34" y="80" width="112" height="112" href="{pic}" style="image-rendering:pixelated"/>
+<path d="{notch(28, 206, 124, 28, 4)}" fill="{A}"/>{ptext(p["name"].split()[0], 90, 213, 2, BG, "middle")}
+<path d="{notch(164, 74, 648, box, 8)}" fill="#000" fill-opacity=".55" stroke="{INK}" stroke-opacity=".7" stroke-width="3"/>
+<path d="M152 120h12v12h-12z" fill="{INK}" fill-opacity=".7"/>{body}
+<g class="blink">{sprite(ARROW, 790, 74 + box - 18, 3, GOLD)}</g>''', "", "CHARACTER BIO", "TALKING TO NPC · " + p["name"].upper())
+
+
+def missions(p):
+    items = CFG.get("missions", [])
+    body = ""
+    for i, m in enumerate(items):
+        y = 72 + i * 44
+        loader = "".join(f'<rect class="ld" style="animation-delay:{j*.15+i*.1:.2f}s" x="{716+j*12}" y="{y+13}" width="8" height="8" fill="{GOLD}"/>' for j in range(6))
+        body += (f'<g class="in" style="animation-delay:{.2+i*.15:.2f}s"><path d="{notch(28, y, 784, 34, 5)}" fill="#000" fill-opacity=".5" stroke="{A}" stroke-opacity=".5" stroke-width="2"/>'
+                 f'<g class="blink" style="animation-delay:{i*.3:.1f}s">{ptext("!", 46, y + 10, 2, GOLD)}</g>{ptext(f"M{i+1}", 62, y + 10, 2, A)}'
+                 f'<text x="96" y="{y+22}" font-size="13" class="t">{e(cut(m, 66))}</text>'
+                 f'<text x="706" y="{y+22}" text-anchor="end" font-size="10" letter-spacing="1.5" class="m">IN PROGRESS</text>{loader}</g>')
+    return card(72 + len(items) * 44 + 12, body, '.ld{animation:ld 1.2s steps(1) infinite}@keyframes ld{0%,50%{opacity:1}51%,100%{opacity:.15}}',
+                "CURRENT MISSIONS", f"MAIN QUEST LINE · {len(items)} ACTIVE")
+
+
+def coop(p):
+    cfg = CFG.get("coop", {})
+    text = "".join(f'<text x="28" y="{132+i*19}" font-size="13" class="t type" style="animation-delay:{.4+i*.4:.1f}s">{e(l)}</text>' for i, l in enumerate(lines_of(cfg.get("text"), 66)[:5]))
+    contact = (cfg.get("contact") or p["contact"]).upper()
+    bw = pw(contact, 2) + 52
+    digits = "".join(ptext(str(9 - i), 0, i * 70 + 4, 8, GOLD) for i in range(10))
+    quote = cfg.get("quote")
+    rule = f'<path d="M28 278H812" stroke="{A}" stroke-opacity=".35" stroke-width="2" stroke-dasharray="4 4"/>' if quote else ""
+    q = f'<text x="420" y="302" text-anchor="middle" font-size="12" font-style="italic" class="m">“{e(cut(quote, 90))}” — {e(cfg.get("author", ""))}</text>' if quote else ""
+    return card(322 if quote else 280, f'''{ptext("JOIN AS PLAYER 2", 28, 80, 4, B, attrs=' class="type"')}
+{text}
+<g class="in" style="animation-delay:1.6s"><path d="{notch(28, 224, bw, 36, 6)}" fill="{GOLD}"/>{sprite(["#..", "##.", "###", "##.", "#.."], 42, 234, 3, BG)}{ptext(contact, 64, 235, 2, BG)}</g>
+<path d="{notch(588, 72, 224, 188, 8)}" fill="#000" fill-opacity=".55" stroke="{A}" stroke-opacity=".6" stroke-width="2"/>
+{ptext("CONTINUE?", 700, 90, 3, A, "middle")}
+<svg x="680" y="122" width="40" height="64" overflow="hidden"><g class="cd">{digits}</g></svg>
+{ptext("INSERT COIN", 700, 206, 2, INK, "middle", ' class="blink"')}{coin(641, 232, 2)}<text x="662" y="244" font-size="11" class="m">FREE PLAY · CREDITS ∞</text>
+{rule}{q}''',
+        '.cd{animation:cd 10s steps(10) infinite}@keyframes cd{to{transform:translateY(-700px)}}',
+        "CO-OP MODE", "MULTIPLAYER · OPEN LOBBY")
+
+
 def streaks(weeks):
     days = [v for w in weeks for v in w]
     best = run = 0
@@ -452,13 +576,16 @@ def main():
     by = {r["name"].lower(): r for r in u["repos"]}
     chosen = [by[x] for x in want if x in by] or [r for r in u["repos"] if r["name"].lower() != u["login"].lower()]
     p = dict(sync=sync, login=u["login"], name=CFG.get("name") or u["name"] or u["login"], tagline=CFG.get("tagline") or u["bio"] or "Welcome to my profile",
-             status=CFG.get("status") or "Online", langs=langs, levels=levels,
+             status=CFG.get("status") or "Online", contact=CFG.get("contact") or f'github.com/{u["login"]}', langs=langs, levels=levels,
              stars=sum(r["stargazerCount"] for r in u["repos"]), nrepos=u["repositories"]["totalCount"], followers=u["followers"]["totalCount"],
              contrib=contrib, level=level, next=hi, xpfrac=0 if sync else (contrib - lo) / (hi - lo), best=best, cur=cur,
              active=min(365, sum(d > 0 for w in weeks for d in w)), weeks=weeks, projects=chosen[:4])
     out = ROOT / "assets"; out.mkdir(exist_ok=True)
     cards = dict(header=header(p, img), world=world(p, img), activity=activity(p), projects=projects(p))
     if CFG.get("skills"): cards["skills"] = skills()
+    if CFG.get("bio"): cards["bio"] = bio(p, img)
+    if CFG.get("missions"): cards["missions"] = missions(p)
+    if CFG.get("coop"): cards["coop"] = coop(p)
     for name, svg in cards.items():
         (out / f"{name}.svg").write_text(svg, encoding="utf-8")
 

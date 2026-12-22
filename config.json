@@ -6,8 +6,31 @@
   "contact": "www.kevangol.com",
   "avatar": "assets/75194800.jpeg",
   "avatar_crop": [115, 40, 295, 220],
-  "accent": "#22e36b",
-  "accent2": "#14b8a6",
+  "accent": "#ff3cac",
+  "accent2": "#2de2e6",
+  "background": "#0b0518",
+  "bio": {
+    "intro": "Hey there! I'm a passionate MERN stack developer who loves transforming ideas into elegant, functional web applications. With strong expertise across the full development stack, I create seamless experiences that users love.",
+    "perks": [
+      "Specialized in MongoDB, Express.js, React.js and Node.js",
+      "Proficient in both front-end design and back-end architecture",
+      "Strong foundation in the JavaScript/TypeScript ecosystem",
+      "Keen eye for UI/UX design principles",
+      "Continuously learning and adapting to emerging technologies"
+    ]
+  },
+  "missions": [
+    "Enhancing my TypeScript skills",
+    "Exploring microservices architecture",
+    "Contributing to open-source projects",
+    "Building my personal portfolio of innovative web applications"
+  ],
+  "coop": {
+    "text": "I'm always excited to work on challenging and creative projects! Whether you're looking for a contributor to your open-source project, need a freelance developer, or just want to chat about code - feel free to reach out.",
+    "contact": "www.kevangol.com",
+    "quote": "Code is like humor. When you have to explain it, it's bad.",
+    "author": "Cory House"
+  },
   "chips": ["MongoDB", "Express.js", "React.js", "Node.js"],
   "projects": [],
   "skills": {
