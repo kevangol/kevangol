@@ -3,6 +3,8 @@
   "tagline": "Senior Software Engineer | MERN stack developer",
   "status": "Open to collaboration",
   "contact": "www.kevangol.com",
+  "avatar": "assets/75194800.jpeg",
+  "avatar_crop": [115, 40, 295, 220],
   "accent": "#22e36b",
   "accent2": "#14b8a6",
   "chips": ["MongoDB", "Express.js", "React.js", "Node.js"],

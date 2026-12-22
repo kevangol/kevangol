@@ -6,7 +6,7 @@ Cards without any stats:   python generate.py --placeholder
 import base64, datetime as dt, io, json, math, os, random, sys, urllib.request
 from html import escape
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 ROOT = Path(__file__).parent
 CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
@@ -180,7 +180,12 @@ def header(p, img):
 def scan(p, img):
     cols, rows, ramp = 58, 36, " .:-=+*#%@"
     bg = Image.new("RGBA", img.size, "#000"); bg.alpha_composite(img)
-    g = ImageOps.autocontrast(ImageOps.fit(bg.convert("L"), (cols, rows * 2)).resize((cols, rows)), cutoff=2)
+    g = ImageOps.autocontrast(ImageOps.fit(bg.convert("L"), (cols, rows * 2)), cutoff=1)
+    # Soft oval vignette fades the background so the face stands out.
+    m = Image.new("L", (cols * 4, rows * 8)); mw, mh = m.size
+    ImageDraw.Draw(m).ellipse((mw * .12, 0, mw * .88, mh * 1.25), fill=255)
+    m = m.filter(ImageFilter.GaussianBlur(mw * .08)).resize(g.size)
+    g = ImageOps.autocontrast(Image.composite(g, Image.new("L", g.size), m).resize((cols, rows)), cutoff=2)
     px = g.load(); art = ""
     for r in range(rows):
         line = "".join(ramp[px[c, r] * (len(ramp) - 1) // 255] for c in range(cols)).replace(" ", "\u00a0")
@@ -265,6 +270,10 @@ def skills():
 def main():
     sync = "--placeholder" in sys.argv
     u, img = placeholder() if sync else demo() if "--demo" in sys.argv else fetch()
+    if CFG.get("avatar"):  # a local picture replaces the GitHub avatar
+        img = Image.open(ROOT / CFG["avatar"]).convert("RGBA")
+    if CFG.get("avatar_crop"):  # [left, top, right, bottom] in pixels, e.g. around the face
+        img = img.crop(tuple(CFG["avatar_crop"]))
     size = {}
     for r in u["repos"]:
         for q in r["languages"]["edges"]: size[q["node"]["name"]] = size.get(q["node"]["name"], 0) + q["size"]
