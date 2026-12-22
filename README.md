@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="./assets/header.svg" width="100%" alt="Kevan Gol, Senior Software Engineer and MERN stack developer" />
+<img src="./assets/header.svg" width="100%" alt="Player card for Kevan Gol, Senior Software Engineer and MERN stack developer, with pixel-art portrait, level, XP and stats" />
 
 [![Portfolio](https://img.shields.io/badge/Portfolio-kevangol.com-22e36b?style=for-the-badge&labelColor=050b08)](https://www.kevangol.com)
 [![GitHub](https://img.shields.io/badge/GitHub-kevangol-14b8a6?style=for-the-badge&logo=github&logoColor=white&labelColor=050b08)](https://github.com/kevangol?tab=repositories)
 
-<img src="./assets/scan.svg" width="100%" alt="Terminal with an ASCII portrait and live GitHub stats for kevangol" />
+<img src="./assets/world.svg" width="100%" alt="Retro game world map: my programming languages are the levels and a pixel-art me walks the path toward the next build" />
 
 </div>
 

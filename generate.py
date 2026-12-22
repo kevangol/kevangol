@@ -1,4 +1,4 @@
-"""Builds the animated SVG cards in assets/ from live GitHub data.
+"""Builds the animated, retro-game style SVG cards in assets/ from live GitHub data.
 In GitHub Actions the username is detected automatically.
 Preview with sample data:  python generate.py --demo
 Cards without any stats:   python generate.py --placeholder
@@ -6,13 +6,16 @@ Cards without any stats:   python generate.py --placeholder
 import base64, datetime as dt, io, json, math, os, random, sys, urllib.request
 from html import escape
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 ROOT = Path(__file__).parent
 CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 A, B = CFG.get("accent") or "#22e36b", CFG.get("accent2") or "#14b8a6"
+GOLD, RED, INK, BG = "#ffd23f", "#ff4d6d", "#e6fff0", "#06080d"
+PALETTE = [A, B, GOLD, "#ff5fa2", "#5fb7ff", "#ff9f43"]
+LANG_COLORS = {"javascript": "#f1e05a", "typescript": "#3178c6", "html": "#e34c26", "html5": "#e34c26", "css": "#663399",
+               "css3": "#663399", "sass": "#a53b70", "scss": "#c6538c", "python": "#3572a5", "shell": "#89e051"}
 MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace"
-SANS = "-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
 W = 840
 
 QUERY = """query($u:String!,$c:String){user(login:$u){
@@ -53,7 +56,7 @@ def demo():
     rnd = random.Random(4)
     now = dt.datetime.now(dt.timezone.utc)
     L = lambda *x: {"edges": [{"size": s, "node": {"name": n, "color": c}} for n, c, s in x]}
-    ts, js, py, css = ("TypeScript", "#3178c6"), ("JavaScript", "#f1e05a"), ("Python", "#3572A5"), ("CSS", "#8b5cf6")
+    ts, js, py, css = ("TypeScript", "#3178c6"), ("JavaScript", "#f1e05a"), ("Python", "#3572A5"), ("CSS", "#663399")
     def repo(n, d, s, h, l):
         return dict(name=n, description=d, stargazerCount=s, languages=l,
                     pushedAt=(now - dt.timedelta(hours=h)).isoformat())
@@ -64,12 +67,7 @@ def demo():
     weeks = [{"contributionDays": [{"contributionCount": max(0, int(rnd.gauss(3 + 3 * math.sin(w / 5), 3)))} for _ in range(7)]} for w in range(53)]
     total = sum(d["contributionCount"] for w in weeks for d in w["contributionDays"])
     im = Image.new("RGBA", (400, 400), "#e8c58a"); d = ImageDraw.Draw(im)
-    d.ellipse((40, 290, 360, 560), fill="#1b2a3a"); d.rectangle((168, 240, 232, 320), fill="#b57f5c")
-    d.ellipse((105, 45, 295, 250), fill="#1a1412"); d.ellipse((130, 90, 270, 280), fill="#d9a27c")
-    d.pieslice((118, 60, 282, 190), 180, 360, fill="#1a1412")
-    for x in (145, 208):
-        d.ellipse((x, 160, x + 48, 206), outline="#1a1412", width=7); d.ellipse((x + 18, 176, x + 30, 188), fill="#1a1412")
-    d.arc((170, 200, 230, 250), 20, 160, fill="#7a3b2e", width=7)
+    d.ellipse((40, 290, 360, 560), fill="#1b2a3a"); d.ellipse((130, 90, 270, 280), fill="#d9a27c")
     return dict(login="your-username", name="Your Name", bio="I build useful things for the web.", followers={"totalCount": 85},
                 contributionsCollection={"contributionCalendar": {"totalContributions": total, "weeks": weeks}},
                 repositories={"totalCount": 24}, repos=repos), im
@@ -84,187 +82,347 @@ def placeholder():
                 repositories={"totalCount": 0}, repos=[]), im.convert("RGBA")
 
 
+# ---------- small helpers ----------
 def e(s): return escape(str(s), quote=True)
-def cut(s, n): s = " ".join((s or "").split()); return s if len(s) <= n else s[:n - 1].rstrip() + "…"
-def short(n):
-    if n >= 999_500: return f"{n/1e6:.1f}".rstrip("0").rstrip(".") + "M"
-    if n >= 10_000: return f"{round(n/1000)}K"
-    return f"{n:,}"
+def n(v): return f"{round(v, 1):g}"
+def cut(s, k): s = " ".join((s or "").split()); return s if len(s) <= k else s[:k - 1].rstrip() + "…"
+def short(v):
+    if v >= 999_500: return f"{v/1e6:.1f}".rstrip("0").rstrip(".") + "M"
+    if v >= 10_000: return f"{round(v/1000)}K"
+    return f"{v:,}"
 def ago(s):
     h = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(s.replace("Z", "+00:00"))).total_seconds() / 3600
-    if h < 24: return "updated today"
-    if h < 720: return f"updated {int(h//24)}d ago"
-    return f"updated {int(h//720)}mo ago" if h < 8760 else f"updated {int(h//8760)}y ago"
-def wrap(s, n, lines):
-    out, words = [""], cut(s, n * lines).split()
-    for w in words:
-        if len(out[-1]) + len(w) + 1 <= n or not out[-1]: out[-1] = (out[-1] + " " + w).strip()
+    if h < 24: return "today"
+    if h < 720: return f"{int(h//24)}d ago"
+    return f"{int(h//720)}mo ago" if h < 8760 else f"{int(h//8760)}y ago"
+def wrap(s, k, lines):
+    out = [""]
+    for w in cut(s, k * lines).split():
+        if len(out[-1]) + len(w) + 1 <= k or not out[-1]: out[-1] = (out[-1] + " " + w).strip()
         else: out.append(w)
-    if len(out) > lines: out = out[:lines]; out[-1] = cut(out[-1] + " …", n)
+    if len(out) > lines: out = out[:lines]; out[-1] = cut(out[-1] + " …", k)
     return out
+def dark(hex_):
+    r, g, b = (int(hex_.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+    return .2126 * r + .7152 * g + .0722 * b < 140
 
 
-def card(h, body, css=""):
-    """Shared frame: drifting glow, light travelling round the border, fade in."""
-    per = 2 * (W - 4 + h - 4)
+# ---------- pixel art ----------
+FONT = {
+    "A": ".###. #...# #...# ##### #...# #...# #...#", "B": "####. #...# #...# ####. #...# #...# ####.",
+    "C": ".###. #...# #.... #.... #.... #...# .###.", "D": "####. #...# #...# #...# #...# #...# ####.",
+    "E": "##### #.... #.... ####. #.... #.... #####", "F": "##### #.... #.... ####. #.... #.... #....",
+    "G": ".###. #...# #.... #.### #...# #...# .####", "H": "#...# #...# #...# ##### #...# #...# #...#",
+    "I": ".###. ..#.. ..#.. ..#.. ..#.. ..#.. .###.", "J": "..### ...#. ...#. ...#. ...#. #..#. .##..",
+    "K": "#...# #..#. #.#.. ##... #.#.. #..#. #...#", "L": "#.... #.... #.... #.... #.... #.... #####",
+    "M": "#...# ##.## #.#.# #.#.# #...# #...# #...#", "N": "#...# #...# ##..# #.#.# #..## #...# #...#",
+    "O": ".###. #...# #...# #...# #...# #...# .###.", "P": "####. #...# #...# ####. #.... #.... #....",
+    "Q": ".###. #...# #...# #...# #.#.# #..#. .##.#", "R": "####. #...# #...# ####. #.#.. #..#. #...#",
+    "S": ".#### #.... #.... .###. ....# ....# ####.", "T": "##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..",
+    "U": "#...# #...# #...# #...# #...# #...# .###.", "V": "#...# #...# #...# #...# #...# .#.#. ..#..",
+    "W": "#...# #...# #...# #.#.# #.#.# #.#.# .#.#.", "X": "#...# #...# .#.#. ..#.. .#.#. #...# #...#",
+    "Y": "#...# #...# .#.#. ..#.. ..#.. ..#.. ..#..", "Z": "##### ....# ...#. ..#.. .#... #.... #####",
+    "0": ".###. #...# #..## #.#.# ##..# #...# .###.", "1": "..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.",
+    "2": ".###. #...# ....# ...#. ..#.. .#... #####", "3": "##### ...#. ..#.. ...#. ....# #...# .###.",
+    "4": "...#. ..##. .#.#. #..#. ##### ...#. ...#.", "5": "##### #.... ####. ....# ....# #...# .###.",
+    "6": "..##. .#... #.... ####. #...# #...# .###.", "7": "##### ....# ...#. ..#.. .#... .#... .#...",
+    "8": ".###. #...# #...# .###. #...# #...# .###.", "9": ".###. #...# #...# .#### ....# ...#. .##..",
+    "-": "..... ..... ..... ##### ..... ..... .....", ".": "..... ..... ..... ..... ..... .##.. .##..",
+    ":": "..... .##.. .##.. ..... .##.. .##.. .....", "!": "..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#..",
+    "?": ".###. #...# ....# ...#. ..#.. ..... ..#..", "/": "....# ....# ...#. ..#.. .#... #.... #....",
+    "+": "..... ..#.. ..#.. ##### ..#.. ..#.. .....", "&": ".##.. #..#. #.#.. .#... #.#.# #..#. .##.#",
+    ",": "..... ..... ..... ..... .##.. ..#.. .#...", " ": ". . . . . . .",
+}
+HEART = ".#.#. ##### ##### .###. ..#..".split()
+STAR = "..#.. ..#.. ##### .###. .#.#.".split()
+GEM = "..#.. .###. ##### .###. ..#..".split()
+COIN = "..###.. .#####. ####### ####### ####### .#####. ..###..".split()
+SLOT = "....... ....... ...#... ...#... ...#... ....... .......".split()
+
+
+def coin(x, y, px):
+    return sprite(COIN, x, y, px, GOLD) + sprite(SLOT, x, y, px, "#b8860b") + sprite(["..#"], x, y + px, px, "#fff6c2")
+TROPHY = "##### ##### .###. ..#.. .###.".split()
+CASTLE = ["....##.....", "....#......", "#.#.#...#.#", "###.#...###", "###########", "###########",
+          "##.#####.##", "###########", "####...####", "####...####"]
+
+
+def runs(rows, x, y, px):
+    """Pixel rows ('#' = on) to path data, merging horizontal runs."""
+    d = []
+    for r, row in enumerate(rows):
+        c = 0
+        while c < len(row):
+            if row[c] != "#": c += 1; continue
+            s = c
+            while c < len(row) and row[c] == "#": c += 1
+            d.append(f"M{n(x+s*px)} {n(y+r*px)}h{n((c-s)*px)}v{n(px)}h{n(-(c-s)*px)}z")
+    return "".join(d)
+
+
+def sprite(rows, x, y, px, fill, attrs=""):
+    return f'<path d="{runs(rows, x, y, px)}" fill="{fill}"{attrs}/>'
+
+
+def pw(s, px): return (len(s) * 6 - 1) * px
+
+
+def ptext(s, x, y, px, fill, anchor="start", attrs=""):
+    """Text drawn in a built-in 5x7 pixel font. y is the top edge."""
+    s = s.upper()
+    x -= {"start": 0, "middle": pw(s, px) / 2, "end": pw(s, px)}[anchor]
+    d = "".join(runs(FONT.get(ch, FONT[" "]).split(), x + i * 6 * px, y, px) for i, ch in enumerate(s))
+    return f'<path d="{d}" fill="{fill}"{attrs}/>'
+
+
+def notch(x, y, w, h, c=6):
+    """Rectangle with stepped pixel corners."""
+    return f"M{n(x+c)} {n(y)}H{n(x+w-c)}V{n(y+c)}H{n(x+w)}V{n(y+h-c)}H{n(x+w-c)}V{n(y+h)}H{n(x+c)}V{n(y+h-c)}H{n(x)}V{n(y+c)}H{n(x+c)}Z"
+
+
+def pixelate(img, cells, size):
+    """Photo to a crisp pixel-art sprite (PNG data URI)."""
+    bg = Image.new("RGBA", img.size, "#000"); bg.alpha_composite(img)
+    im = ImageOps.fit(bg.convert("RGB"), (cells, cells), Image.LANCZOS)
+    im = ImageEnhance.Contrast(ImageEnhance.Color(im).enhance(1.25)).enhance(1.15)
+    im = im.quantize(28, method=Image.Quantize.MEDIANCUT).convert("RGB").resize((size, size), Image.NEAREST)
+    buf = io.BytesIO(); im.save(buf, "PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+# ---------- shared card frame ----------
+def card(h, body, css="", title=None, tag=""):
+    """Arcade cabinet frame: pixel corners, scanlines, drifting glow, a light running round the border."""
+    per = 2 * (W - 4) + 2 * (h - 4)
+    head = ""
+    if title:
+        head = (f'{ptext(title, 31, 25, 3, "#000", attrs=' opacity=".5"')}{ptext(title, 28, 22, 3, A, attrs=" class=\"type\"")}'
+                f'<text x="812" y="40" text-anchor="end" font-size="11" letter-spacing="1.5" class="m">{e(tag)}</text>'
+                f'<path d="M28 56H812" stroke="{A}" stroke-opacity=".35" stroke-width="2" stroke-dasharray="4 4"/>')
+    corners = "".join(f'<rect x="{x}" y="{y}" width="4" height="4" fill="{GOLD}"/>' for x, y in ((10, 10), (W - 14, 10), (10, h - 14), (W - 14, h - 14)))
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {h}" width="{W}" height="{h}" role="img">
 <defs>
-<radialGradient id="g1"><stop stop-color="{A}" stop-opacity=".42"/><stop offset="1" stop-color="{A}" stop-opacity="0"/></radialGradient>
-<radialGradient id="g2"><stop stop-color="{B}" stop-opacity=".38"/><stop offset="1" stop-color="{B}" stop-opacity="0"/></radialGradient>
-<linearGradient id="scan" x2="0" y2="1"><stop stop-color="{A}" stop-opacity="0"/><stop offset=".85" stop-color="{A}" stop-opacity=".38"/><stop offset="1" stop-color="#eafff2" stop-opacity=".9"/></linearGradient>
-<clipPath id="frame"><rect x="2" y="2" width="{W-4}" height="{h-4}" rx="16"/></clipPath>
+<radialGradient id="g1"><stop stop-color="{A}" stop-opacity=".34"/><stop offset="1" stop-color="{A}" stop-opacity="0"/></radialGradient>
+<radialGradient id="g2"><stop stop-color="{B}" stop-opacity=".3"/><stop offset="1" stop-color="{B}" stop-opacity="0"/></radialGradient>
+<pattern id="sl" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1" fill="#fff" fill-opacity=".035"/></pattern>
+<clipPath id="frame"><path d="{notch(2, 2, W - 4, h - 4, 10)}"/></clipPath>
 </defs>
 <style>
-text{{font-family:{MONO}}} .s{{font-family:{SANS}}}
-.a{{fill:{A}}} .t{{fill:#e6fff0}} .m{{fill:#8fbfa3}}
+text{{font-family:{MONO}}}
+.a{{fill:{A}}} .t{{fill:{INK}}} .m{{fill:#8fbfa3}} .g{{fill:{GOLD}}}
 .d1{{animation:d1 9s ease-in-out infinite alternate}} .d2{{animation:d2 11s ease-in-out infinite alternate}}
 .run{{animation:run 7s linear infinite}}
-.in{{animation:in .7s ease-out both}} .type{{animation:type 1.6s steps(32) both}}
-.blink{{animation:blink 1.1s steps(1) infinite}} .pulse{{animation:pulse 1.8s ease-in-out infinite}}
-.grow{{transform-box:fill-box;transform-origin:left;animation:grow 1.2s cubic-bezier(.2,.8,.2,1) both}}
+.in{{animation:in .6s steps(4) both}} .type{{animation:type 1.2s steps(16) both}}
+.blink{{animation:blink 1.1s steps(1) infinite}} .pulse{{animation:pulse 1.6s steps(3) infinite}}
+.tw{{animation:pulse 2.4s steps(2) infinite}}
 @keyframes d1{{to{{transform:translate(220px,40px)}}}} @keyframes d2{{to{{transform:translate(-240px,-50px)}}}}
 @keyframes run{{to{{stroke-dashoffset:-{per}}}}}
-@keyframes in{{from{{opacity:0;transform:translateY(10px)}}}}
-@keyframes type{{from{{clip-path:inset(-5px 100% -5px 0)}}to{{clip-path:inset(-5px 0 -5px 0)}}}}
-@keyframes blink{{50%{{opacity:0}}}} @keyframes pulse{{50%{{opacity:.25}}}} @keyframes grow{{from{{transform:scaleX(0)}}}}
+@keyframes in{{from{{opacity:0;transform:translateY(8px)}}}}
+@keyframes type{{from{{clip-path:inset(-8px 100% -8px 0)}}to{{clip-path:inset(-8px 0 -8px 0)}}}}
+@keyframes blink{{50%{{opacity:0}}}} @keyframes pulse{{50%{{opacity:.25}}}}
 {css}
-@media (prefers-reduced-motion:reduce){{*{{animation:none!important}}.sc{{display:none}}}}
+@media (prefers-reduced-motion:reduce){{*{{animation:none!important}}}}
 </style>
-<g clip-path="url(#frame)"><rect width="{W}" height="{h}" fill="#050b08"/>
+<g clip-path="url(#frame)"><rect width="{W}" height="{h}" fill="{BG}"/>
 <ellipse class="d1" cx="150" cy="30" rx="260" ry="170" fill="url(#g1)"/>
-<ellipse class="d2" cx="{W-120}" cy="{h-20}" rx="290" ry="190" fill="url(#g2)"/></g>
-<rect x="2" y="2" width="{W-4}" height="{h-4}" rx="16" fill="none" stroke="{A}" stroke-opacity=".35"/>
-<rect class="run" x="2" y="2" width="{W-4}" height="{h-4}" rx="16" fill="none" stroke="{A}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="150 {per-150}"/>
+<ellipse class="d2" cx="{W-120}" cy="{h-20}" rx="290" ry="190" fill="url(#g2)"/>
+<rect width="{W}" height="{h}" fill="url(#sl)"/></g>
+<path d="{notch(2, 2, W - 4, h - 4, 10)}" fill="none" stroke="{A}" stroke-opacity=".4" stroke-width="2"/>
+<path class="run" d="{notch(2, 2, W - 4, h - 4, 10)}" fill="none" stroke="{A}" stroke-width="3" stroke-dasharray="120 {per-120}"/>
+{corners}{head}
 {body}
 </svg>'''
 
 
-def odometer(text, right, y, size):
-    """Digits roll up to their final value."""
-    cw, lh, out = size * .62, size * 1.2, ""
-    x = right - sum(cw if c not in ",." else cw * .5 for c in text)
-    for i, c in enumerate(text):
-        w = cw if c not in ",." else cw * .5
-        if c.isdigit():
-            strip = "".join(f'<text x="{w/2:.1f}" y="{size*.95+k*lh:.1f}" text-anchor="middle" font-size="{size}" font-weight="700" class="a">{k}</text>' for k in range(10))
-            out += f'<svg x="{x:.1f}" y="{y-size*.95:.1f}" width="{w:.1f}" height="{lh:.1f}" overflow="hidden"><g class="roll" style="transform:translateY({-int(c)*lh:.1f}px);animation-delay:{.3+i*.15:.2f}s">{strip}</g></svg>'
-        else:
-            out += f'<text x="{x+w/2:.1f}" y="{y}" text-anchor="middle" font-size="{size}" font-weight="700" class="a">{c}</text>'
-        x += w
-    return out
+def bar(x, y, w, h, frac, color, blocks, delay=0):
+    """Segmented health-bar style meter that fills block by block."""
+    gap, bw = 3, (w - 6 - (blocks - 1) * 3) / blocks
+    on = round(frac * blocks)
+    segs = "".join(f'<rect class="in" style="animation-delay:{delay+i*.05:.2f}s" x="{n(x+3+i*(bw+gap))}" y="{y+3}" width="{n(bw)}" height="{h-6}" fill="{color}"/>' for i in range(on))
+    return f'<path d="{notch(x, y, w, h, 3)}" fill="#000" fill-opacity=".55" stroke="{color}" stroke-opacity=".55" stroke-width="2"/>{segs}'
 
 
+# ---------- cards ----------
 def header(p, img):
-    buf = io.BytesIO(); ImageOps.fit(img, (180, 180)).convert("RGB").save(buf, "JPEG", quality=85)
-    pic = base64.b64encode(buf.getvalue()).decode()
-    chips, x = "", 190
+    pic = pixelate(img, 40, 160)
+    x0 = 236
+    px = max(3, min(6, int(390 / pw(p["name"], 1))))
+    lvl = "??" if p["sync"] else f'{p["level"]:02d}'
+    xp = "SYNCING" if p["sync"] else f'{p["contrib"]:,}/{p["next"]:,}'
+    chips, x = "", x0
     for i, l in enumerate((CFG.get("chips") or p["langs"])[:4]):
-        w = len(l) * 7.4 + 38
-        if x + w > 640: break
-        chips += f'<g class="in" style="animation-delay:{1.2+i*.15:.2f}s"><rect x="{x}" y="148" width="{w:.0f}" height="28" rx="14" fill="{A}" fill-opacity=".1" stroke="{A}" stroke-opacity=".5"/><circle class="pulse" style="animation-delay:{i*.3:.1f}s" cx="{x+16}" cy="162" r="3.5" fill="{A}"/><text x="{x+27}" y="166" font-size="12" class="t">{e(l)}</text></g>'
-        x += w + 10
-    size = min(42, 420 / max(1, len(p["name"]) * .56))
-    tag = cut(p["tagline"], 56)
-    stars = "" if p["sync"] else odometer(short(p["stars"]), 790, 108, 40) + '<text x="790" y="132" text-anchor="end" font-size="11" letter-spacing="2" class="m">TOTAL STARS</text>'
-    return card(212, f'''<defs><clipPath id="av"><circle cx="102" cy="106" r="56"/></clipPath></defs>
-<circle cx="102" cy="106" r="56" fill="#0d2417"/><text x="102" y="120" text-anchor="middle" font-size="40" class="a">{e(p["name"][:1])}</text>
-<image x="46" y="50" width="112" height="112" clip-path="url(#av)" href="data:image/jpeg;base64,{pic}"/>
-<circle class="spin" cx="102" cy="106" r="63" fill="none" stroke="{A}" stroke-width="3" stroke-linecap="round" stroke-dasharray="90 42"/>
-<text x="190" y="54" font-size="14" class="m in">@{e(p["login"])}</text>
-<text x="188" y="98" font-size="{size:.1f}" font-weight="800" class="s a type">{e(p["name"])}</text>
-<text x="190" y="128" font-size="15" class="s t type" style="animation-delay:.8s">{e(tag)}</text>{chips}
-{stars}''',
-        f'.spin{{transform-origin:102px 106px;animation:spin 8s linear infinite}}@keyframes spin{{to{{transform:rotate(360deg)}}}}.roll{{animation:roll 1.8s cubic-bezier(.2,.8,.2,1) both}}@keyframes roll{{from{{transform:translateY(0)}}}}')
+        w = len(l) * 7.2 + 32
+        if x + w > 630: break
+        c = PALETTE[i % len(PALETTE)]
+        chips += (f'<g class="in" style="animation-delay:{1.4+i*.15:.2f}s"><path d="{notch(x, 208, w, 26, 4)}" fill="{c}" fill-opacity=".12" stroke="{c}" stroke-opacity=".7" stroke-width="2"/>'
+                  f'{sprite(GEM, x + 9, 216, 2, c)}<text x="{n(x+24)}" y="225" font-size="12" class="t">{e(l)}</text></g>')
+        x += w + 6
+    stats = ""
+    for i, (k, v) in enumerate((("REPOS", p["nrepos"]), ("FOLLOWERS", p["followers"]), ("BEST STREAK", f'{p["best"]}D'))):
+        y = 118 + i * 26
+        v = "--" if p["sync"] else short(v) if isinstance(v, int) else v
+        stats += f'<g class="in" style="animation-delay:{.8+i*.15:.2f}s"><text x="656" y="{y+10}" font-size="11" class="m">{k}</text>{ptext(str(v), 796, y, 2, INK, "end")}</g>'
+    coins = "--" if p["sync"] else short(p["stars"])
+    return card(250, f'''<path d="{notch(28, 32, 176, 176, 8)}" fill="#000" stroke="{GOLD}" stroke-width="3"/>
+<image x="36" y="40" width="160" height="160" href="{pic}" style="image-rendering:pixelated"/>
+<rect class="scanbar" x="36" y="40" width="160" height="6" fill="{A}" fill-opacity=".35"/>
+<path d="{notch(20, 22, 40, 22, 4)}" fill="{GOLD}"/>{ptext("P1", 40, 26, 2, BG, "middle")}
+<path d="{notch(46, 196, 140, 34, 5)}" fill="{BG}" stroke="{A}" stroke-width="2"/>{ptext("LV " + lvl, 116, 203, 3, A, "middle", ' class="pulse"' if p["sync"] else "")}
+<circle class="pulse" cx="{x0+4}" cy="40" r="4" fill="{A}"/><text x="{x0+14}" y="44" font-size="13" class="m in">@{e(p["login"])} · PLAYER 1 · ONLINE</text>
+{ptext(p["name"], x0 + px * .6, 60 + px * .6, px, "#0b3d2a")}{ptext(p["name"], x0, 60, px, A, attrs=' class="type"')}
+<text x="{x0}" y="{78+7*px}" font-size="12" class="t in" style="animation-delay:.6s"><tspan class="g" font-weight="700">CLASS </tspan>{e(cut(p["tagline"], 50))}</text>
+{sprite(HEART, x0, 150, 3, RED)}<text x="{x0+22}" y="163" font-size="12" font-weight="700" fill="{RED}">HP</text>{bar(x0 + 48, 146, 200, 20, 1, RED, 10, .9)}
+<text x="{x0+258}" y="161" font-size="11" class="m">{e(cut(p["status"], 21))}</text>
+{sprite(STAR, x0, 180, 3, GOLD)}<text x="{x0+22}" y="193" font-size="12" font-weight="700" class="g">XP</text>{bar(x0 + 48, 176, 200, 20, p["xpfrac"], GOLD, 10, 1.2)}
+<text x="{x0+258}" y="191" font-size="11" class="m">{xp}</text>
+{chips}
+<path d="{notch(640, 26, 174, 202, 8)}" fill="#000" fill-opacity=".5" stroke="{A}" stroke-opacity=".45" stroke-width="2"/>
+<text x="656" y="50" font-size="11" letter-spacing="1.5" class="m">COINS · STARS</text>
+<g class="coin">{coin(654, 64, 4)}</g>{ptext(coins, 796, 66, 4, GOLD, "end", ' class="in"')}
+<path d="M656 104H798" stroke="{A}" stroke-opacity=".3" stroke-width="2" stroke-dasharray="4 4"/>{stats}
+{ptext("PRESS START", 727, 204, 2, A, "middle", ' class="blink"')}''',
+        '.coin{transform-box:fill-box;transform-origin:center;animation:coin 1.6s steps(8) infinite}@keyframes coin{50%{transform:scaleX(.15)}}'
+        '.scanbar{animation:sb 3s linear infinite}@keyframes sb{from{transform:translateY(0)}to{transform:translateY(154px)}}')
 
 
-def scan(p, img):
-    cols, rows, ramp = 58, 36, " .:-=+*#%@"
-    bg = Image.new("RGBA", img.size, "#000"); bg.alpha_composite(img)
-    g = ImageOps.autocontrast(ImageOps.fit(bg.convert("L"), (cols, rows * 2)), cutoff=1)
-    # Soft oval vignette fades the background so the face stands out.
-    m = Image.new("L", (cols * 4, rows * 8)); mw, mh = m.size
-    ImageDraw.Draw(m).ellipse((mw * .12, 0, mw * .88, mh * 1.25), fill=255)
-    m = m.filter(ImageFilter.GaussianBlur(mw * .08)).resize(g.size)
-    g = ImageOps.autocontrast(Image.composite(g, Image.new("L", g.size), m).resize((cols, rows)), cutoff=2)
-    px = g.load(); art = ""
-    for r in range(rows):
-        line = "".join(ramp[px[c, r] * (len(ramp) - 1) // 255] for c in range(cols)).replace(" ", "\u00a0")
-        art += f'<text class="a row" style="animation-delay:{r*.05:.2f}s" x="38" y="{88+r*8.6:.1f}" font-size="8.6" textLength="318" lengthAdjust="spacingAndGlyphs">{line}</text>'
-    info = [("Name", p["name"]), ("Handle", "@" + p["login"]), ("Status", p["status"]), ("Languages", ", ".join(p["langs"][:4]) or "-"),
-            ("Repositories", f'{p["nrepos"]:,}'), ("Contributions", f'{p["contrib"]:,} this year'), ("Stars", f'{p["stars"]:,}'),
-            ("Followers", f'{p["followers"]:,}'), ("Active days", f'{p["active"]} of last 365'), ("Contact", p["contact"])]
-    if p["sync"]:
-        info = [(k, v if k in ("Name", "Handle", "Status", "Contact") else "syncing...") for k, v in info]
-    lines = ""
-    for i, (k, v) in enumerate(info):
-        y, dl = 104 + i * 28.5, .4 + i * .22
-        lines += f'<g class="in" style="animation-delay:{dl:.2f}s"><text x="400" y="{y:.1f}" font-size="13" font-weight="700" class="a">{k}</text><line x1="506" x2="528" y1="{y-4:.1f}" y2="{y-4:.1f}" stroke="{A}" stroke-opacity=".4" stroke-dasharray="1 5"/></g><text x="538" y="{y:.1f}" font-size="13" class="t type" style="animation-delay:{dl+.1:.2f}s">{e(cut(v, 33))}</text>'
-    return card(428, f'''<path d="M2 40H{W-2}" stroke="{A}" stroke-opacity=".35"/>
-<circle cx="24" cy="21" r="5" fill="#ff5f57"/><circle cx="42" cy="21" r="5" fill="#febc2e"/><circle cx="60" cy="21" r="5" fill="#28c840"/>
-<text x="84" y="26" font-size="13" class="m type">{e(p["login"])}@github:~$ whoami --scan</text>
-<circle class="pulse" cx="770" cy="21" r="4.5" fill="{A}"/><text x="782" y="26" font-size="12" class="a">LIVE</text>
-<clipPath id="pan"><rect x="24" y="58" width="346" height="350" rx="10"/></clipPath>
-<rect x="24" y="58" width="346" height="350" rx="10" fill="#020604" fill-opacity=".7" stroke="{A}" stroke-opacity=".35"/>
-{art}<g clip-path="url(#pan)"><rect class="sc" x="24" y="58" width="346" height="80" fill="url(#scan)"/></g>
-<rect x="384" y="58" width="432" height="350" rx="10" fill="#020604" fill-opacity=".7" stroke="{A}" stroke-opacity=".35"/>
-<text x="400" y="80" font-size="10" letter-spacing="1.5" class="m">SYSTEM INFO</text>{lines}
-<text x="400" y="392" font-size="13" class="a">&gt; <tspan class="blink">█</tspan></text>''',
-        '.row{animation:row .5s both}@keyframes row{from{opacity:0}}.sc{animation:sc 4.5s linear infinite}@keyframes sc{from{transform:translateY(-80px)}to{transform:translateY(350px)}}')
+def world(p, img):
+    tok = pixelate(img, 16, 32)
+    rnd = random.Random(7)
+    langs = p["levels"][:6]
+    k = len(langs)
+    xs = [96 + i * (584 / max(1, k - 1)) for i in range(k)] if k > 1 else [96]
+    ys = [236, 152, 222, 140, 210, 150][:k]
+    pts = list(zip(xs, ys)) + [(772, 182)]
+    d = f"M{n(pts[0][0])} {n(pts[0][1])}"
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+        d += f"H{n((x1+x2)/2)}V{n(y2)}H{n(x2)}"
+    stars = "".join(f'<rect class="tw" style="animation-delay:{rnd.random()*2.4:.2f}s" x="{rnd.randrange(30, 810)}" y="{rnd.randrange(70, 250)}" width="2" height="2" fill="{INK}" fill-opacity="{rnd.choice((.4, .6, .9))}"/>' for _ in range(70))
+    planet = ""
+    for gy in range(-6, 7):
+        for gx in range(-6, 7):
+            if gx * gx + gy * gy <= 38:
+                c = B if gx + gy < -2 else "#0e6b5a" if gx + gy < 4 else "#0a3d36"
+                planet += f'<rect x="{760+gx*4}" y="{98+gy*4}" width="4" height="4" fill="{c}"/>'
+    ring = sprite(["#" * 24], 712, 102, 4, GOLD, ' fill-opacity=".55"') + sprite(["#" * 16], 728, 106, 4, GOLD, ' fill-opacity=".25"')
+    def hills(base, amp, step, fill, seed):
+        r = random.Random(seed); y = base; s = f"M24 330V{base}"
+        for x in range(24, 818, step):
+            y = max(base - amp, min(base, y + r.choice((-step, 0, step)) // 2)); s += f"H{x}V{y}"
+        return f'<path d="{s}H816V330Z" fill="{fill}"/>'
+    nodes = ""
+    for i, ((x, y), (name, pct, col)) in enumerate(zip(pts, langs)):
+        ink = INK if dark(col) else BG
+        nodes += (f'<g class="node" style="animation-delay:{i*.3:.1f}s"><path d="{notch(x-18, y-18, 36, 36, 6)}" fill="{col}" stroke="{BG}" stroke-width="3"/>'
+                  f'<path d="{notch(x-22, y-22, 44, 44, 7)}" fill="none" stroke="{col}" stroke-opacity=".5" stroke-width="2"/>{ptext(str(i+1), x, y - 10, 3, ink, "middle")}</g>'
+                  f'<text x="{n(x)}" y="{y+40}" text-anchor="middle" font-size="12" font-weight="700" class="t">{e(cut(name, 14))}</text>'
+                  f'<text x="{n(x)}" y="{y+54}" text-anchor="middle" font-size="11" class="a">{"LV " + str(i+1) if pct is None else f"{pct}%"}</text>')
+    cx, cy = pts[-1]
+    coins = "".join(f'<g class="pulse" style="animation-delay:{i*.4:.1f}s">{coin((x1+x2)/2 - 7, min(y1, y2) - 34, 2)}</g>' for i, ((x1, y1), (x2, y2)) in enumerate(zip(pts, pts[1:])))
+    dur = 2 * len(pts)
+    return card(364, f'''<clipPath id="scene"><path d="{notch(24, 66, 792, 264, 8)}"/></clipPath>
+<g clip-path="url(#scene)"><rect x="24" y="66" width="792" height="264" fill="#03050a"/>{stars}<g class="float">{planet}{ring}</g>
+{hills(292, 40, 16, "#0a1d19", 3)}{hills(314, 24, 12, "#0d2a20", 5)}</g>
+<path d="{notch(24, 66, 792, 264, 8)}" fill="none" stroke="{A}" stroke-opacity=".35" stroke-width="2"/>
+<path d="{d}" fill="none" stroke="#000" stroke-opacity=".6" stroke-width="8"/>
+<path class="march" d="{d}" fill="none" stroke="{INK}" stroke-opacity=".55" stroke-width="4" stroke-dasharray="8 8"/>
+{coins}{nodes}
+<text x="{n(pts[0][0])}" y="{pts[0][1]-30}" text-anchor="middle" font-size="10" letter-spacing="1.5" class="m">START</text>
+<g class="node">{sprite(CASTLE, cx - 22, cy - 30, 4, GOLD)}</g>
+<text x="{cx}" y="{cy+28}" text-anchor="middle" font-size="12" font-weight="700" class="g">NEXT BUILD</text>
+<text x="{cx}" y="{cy+42}" text-anchor="middle" font-size="11" class="m">??? </text>
+<g><animateMotion dur="{dur}s" repeatCount="indefinite" path="{d}"/>
+<g class="bob"><path d="{notch(-19, -60, 38, 38, 5)}" fill="{BG}" stroke="{GOLD}" stroke-width="3"/>
+<image x="-16" y="-57" width="32" height="32" href="{tok}" style="image-rendering:pixelated"/>
+<path d="M-5 -22h10l-5 6z" fill="{GOLD}"/></g></g>
+<text x="28" y="350" font-size="12" class="m">I'm the player · my languages are the levels · the castle is whatever I ship next</text>
+{ptext("WORLD 1-1", 812, 341, 2, A, "end", ' class="blink"')}''',
+        '.march{animation:march 1s linear infinite}@keyframes march{to{stroke-dashoffset:-16}}'
+        '.node{animation:hop 1.8s steps(2) infinite}@keyframes hop{50%{transform:translateY(-3px)}}'
+        '.bob{animation:hop .5s steps(2) infinite}.float{animation:fl 6s steps(6) infinite alternate}@keyframes fl{to{transform:translateY(8px)}}',
+        "WORLD MAP", "LANGUAGES = LEVELS · BY CODE SIZE")
 
 
 def activity(p):
-    weeks = p["weeks"][-53:]; top = max([d for w in weeks for d in w] + [1]); cells = ""
+    weeks = p["weeks"][-53:]; top = max([v for w in weeks for v in w] + [1]); cells = ""
     for i, w in enumerate(weeks):
-        # Only busy days glow, as a wave from left to right; keeps the file light.
-        cells += f'<g class="in" style="animation-delay:{i*.025:.2f}s">'
-        for j, n in enumerate(w):
-            op = .07 if not n else .25 + .75 * math.sqrt(n / top)
-            hot = f' class="wave" style="animation-delay:{i*.08:.2f}s"' if n >= top * .3 else ""
-            cells += f'<rect{hot} x="{29+i*14.8:.1f}" y="{62+j*14.8:.1f}" width="11.6" height="11.6" rx="2.5" fill="{A}" fill-opacity="{op:.2f}"/>'
+        cells += f'<g class="in" style="animation-delay:{i*.02:.2f}s">'
+        for j, v in enumerate(w):
+            x, y = 28 + i * 10.6, 74 + j * 10.6
+            if not v:
+                cells += f'<rect x="{n(x)}" y="{n(y)}" width="8.6" height="8.6" fill="{A}" fill-opacity=".07"/>'; continue
+            q = v / top
+            col, op = (GOLD, 1) if q >= .75 else (A, .3 + .7 * math.sqrt(q / .75))
+            hot = f' class="wave" style="animation-delay:{i*.08:.2f}s"' if q >= .4 else ""
+            cells += f'<rect{hot} x="{n(x)}" y="{n(y)}" width="8.6" height="8.6" fill="{col}" fill-opacity="{op:.2f}"/>'
         cells += "</g>"
-    return card(196, f'''<text x="29" y="38" font-size="14" class="a type">$ git log --graph --last-year</text>
-<text x="811" y="38" text-anchor="end" font-size="13" class="t">{"syncing..." if p["sync"] else format(p["contrib"], ",") + " contributions"}</text>{cells}''',
-        '.wave{animation:wave 4.2s ease-in-out infinite}@keyframes wave{0%,30%,100%{fill:' + A + '}12%{fill:#eafff2}}')
+    legend = "".join(f'<rect x="{n(76+i*13)}" y="160" width="9" height="9" fill="{c}" fill-opacity="{o}"/>' for i, (c, o) in enumerate(((A, .07), (A, .35), (A, .65), (A, 1), (GOLD, 1))))
+    box = ""
+    vals = (("TOTAL XP", p["contrib"]), ("ACTIVE DAYS", p["active"]), ("BEST STREAK", p["best"]), ("CURRENT", p["cur"]))
+    for i, (k, v) in enumerate(vals):
+        x, y = 610 + (i % 2) * 104, 70 + (i // 2) * 76
+        val = "--" if p["sync"] else short(v)
+        box += (f'<g class="in" style="animation-delay:{.4+i*.15:.2f}s"><path d="{notch(x, y, 98, 68, 5)}" fill="#000" fill-opacity=".5" stroke="{A if i % 3 else GOLD}" stroke-opacity=".6" stroke-width="2"/>'
+                f'<text x="{x+10}" y="{y+20}" font-size="10" letter-spacing="1" class="m">{k}</text>{ptext(val, x + 10, y + 32, 3 if pw(val, 3) <= 80 else 2, GOLD if i == 0 else INK)}</g>')
+    ach = "SYNCING QUEST DATA..." if p["sync"] else f'ACHIEVEMENT · {p["active"]} days in the arena this year'
+    return card(236, f'''{cells}<text x="28" y="168" font-size="10" class="m">LESS</text>{legend}<text x="144" y="168" font-size="10" class="m">MORE</text>
+<g class="in" style="animation-delay:1s">{sprite(TROPHY, 28, 194, 3, GOLD)}<text x="50" y="207" font-size="12.5" class="t">{e(ach)}</text></g>{box}''',
+        '.wave{animation:wave 4.2s steps(3) infinite}@keyframes wave{0%,30%,100%{fill-opacity:1}12%{fill:' + INK + '}}',
+        "QUEST LOG", "CONTRIBUTIONS · LAST 53 WEEKS")
 
 
 def projects(p):
     items, body = p["projects"], ""
     for i, r in enumerate(items):
-        x, y = 24 + (i % 2) * 402, 62 + (i // 2) * 164
+        x, y = 24 + (i % 2) * 402, 70 + (i // 2) * 164
         ed = r["languages"]["edges"]; tot = sum(q["size"] for q in ed) or 1
-        bar, bx = "", x + 18
+        blocks, segs, bx = 24, "", 0
         for q in ed:
-            w = 354 * q["size"] / tot
-            bar += f'<rect x="{bx:.1f}" y="{y+128}" width="{max(w-2,1):.1f}" height="6" rx="3" fill="{e(q["node"]["color"] or A)}"/>'; bx += w
-        desc = "".join(f'<text x="{x+18}" y="{y+60+k*18}" font-size="12.5" class="t">{e(l)}</text>' for k, l in enumerate(wrap(r["description"] or "No description yet", 45, 2)))
-        lang = f'{ed[0]["node"]["name"]} {round(ed[0]["size"]*100/tot)}%' if ed else ""
-        body += f'''<g class="in" style="animation-delay:{.2+i*.18:.2f}s"><rect x="{x}" y="{y}" width="390" height="150" rx="12" fill="#020604" fill-opacity=".65" stroke="{A}" stroke-opacity=".4"/>
-<rect class="glow" style="animation-delay:{i*1.2:.1f}s" x="{x}" y="{y}" width="390" height="150" rx="12" fill="none" stroke="{A}" stroke-width="2"/>
-<text x="{x+18}" y="{y+34}" font-size="17" font-weight="700" class="a">{e(cut(r["name"], 26))}<tspan class="blink">_</tspan></text>
-<circle class="pulse" style="animation-delay:{i*.4:.1f}s" cx="{x+368}" cy="{y+24}" r="4.5" fill="{A}"/>{desc}
-<text x="{x+18}" y="{y+112}" font-size="12" class="a">★ {short(r["stargazerCount"])}<tspan dx="12" class="m">{ago(r["pushedAt"])}</tspan></text>
-<text x="{x+372}" y="{y+112}" text-anchor="end" font-size="12" class="m">{e(lang)}</text></g><g class="grow" style="animation-delay:{.7+i*.18:.2f}s">{bar}</g>'''
-    h = 62 + max(1, math.ceil(len(items) / 2)) * 164 + 10
-    if not items: body = '<text x="29" y="120" font-size="14" class="m">' + ("Syncing projects from GitHub..." if p["sync"] else "First project coming soon") + '</text>'
-    return card(h, f'<text x="26" y="40" font-size="14" class="a type">$ ls ~/projects --best</text><text x="811" y="40" text-anchor="end" font-size="13" class="m">{"" if p["sync"] else f"{len(items)} projects"}</text>{body}',
-        '.glow{animation:glow 4.8s ease-in-out infinite}@keyframes glow{0%,50%,100%{stroke-opacity:0}25%{stroke-opacity:.9}}')
+            m = round(blocks * q["size"] / tot)
+            for _ in range(m):
+                if bx < blocks: segs += f'<rect x="{x+18+bx*14.8:.1f}" y="{y+128}" width="12" height="8" fill="{e(q["node"]["color"] or A)}"/>'; bx += 1
+        desc = "".join(f'<text x="{x+18}" y="{y+70+j*18}" font-size="12.5" class="t">{e(l)}</text>' for j, l in enumerate(wrap(r["description"] or "No description yet", 46, 2)))
+        lang = ed[0]["node"]["name"] if ed else ""
+        body += f'''<g class="in" style="animation-delay:{.2+i*.18:.2f}s"><path d="{notch(x, y, 390, 150, 8)}" fill="#000" fill-opacity=".55" stroke="{A}" stroke-opacity=".45" stroke-width="2"/>
+<path class="glow" style="animation-delay:{i*1.2:.1f}s" d="{notch(x, y, 390, 150, 8)}" fill="none" stroke="{GOLD}" stroke-width="2"/>
+{ptext(f"QUEST {i+1:02d}", x + 18, y + 16, 2, GOLD)}{coin(x + 300, y + 15, 2)}<text x="{x+372}" y="{y+28}" text-anchor="end" font-size="12" font-weight="700" class="g">{short(r["stargazerCount"])}</text>
+<text x="{x+18}" y="{y+50}" font-size="17" font-weight="700" class="a">{e(cut(r["name"], 30))}<tspan class="blink">_</tspan></text>{desc}
+<text x="{x+18}" y="{y+118}" font-size="11" class="m">LAST PLAYED {ago(r["pushedAt"]).upper()}</text>
+<text x="{x+372}" y="{y+118}" text-anchor="end" font-size="11" class="m">{e(lang)}</text>{segs}</g>'''
+    h = 70 + max(1, math.ceil(len(items) / 2)) * 164 + 6
+    if not items:
+        body = ptext("SYNCING QUESTS..." if p["sync"] else "NO QUESTS YET", 420, 104, 3, A, "middle", ' class="blink"') + '<text x="420" y="150" text-anchor="middle" font-size="12" class="m">INSERT COIN TO CONTINUE</text>'
+    return card(h, body, '.glow{animation:glow 4.8s steps(4) infinite}@keyframes glow{0%,50%,100%{stroke-opacity:0}25%{stroke-opacity:.9}}',
+                "SIDE QUESTS", "" if p["sync"] else f"{len(items)} ACTIVE · REWARDS = STARS")
 
 
 def skills():
-    rows, y, n = "", 66, 0
-    for cat, names in CFG["skills"].items():
-        rows += f'<text x="29" y="{y+19}" font-size="14" font-weight="700" class="a in" style="animation-delay:{n*.05:.2f}s">{e(cat)}</text>'
-        x = 190
+    rows, y, k, total = "", 70, 0, sum(len(v) for v in CFG["skills"].values())
+    for ci, (cat, names) in enumerate(CFG["skills"].items()):
+        col = PALETTE[ci % len(PALETTE)]
+        rows += f'<g class="in" style="animation-delay:{ci*.08:.2f}s">{sprite(GEM, 28, y + 9, 2, col)}{ptext(cat, 44, y + 8, 2, col)}</g>'
+        x = 220
         for s in names:
-            w = len(s) * 7.9 + 24
-            if x + w > 812: x = 190; y += 38
-            rows += (f'<g class="in" style="animation-delay:{.2+n*.05:.2f}s"><rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="29" rx="8" fill="{A}" fill-opacity=".09" stroke="{A}" stroke-opacity=".4"/>'
-                     f'<rect class="glow" style="animation-delay:{n*.22:.2f}s" x="{x:.1f}" y="{y}" width="{w:.1f}" height="29" rx="8" fill="{A}" fill-opacity=".22" stroke="{A}" stroke-width="2"/>'
-                     f'<text x="{x+w/2:.1f}" y="{y+19}" text-anchor="middle" font-size="13" class="t">{e(s)}</text></g>')
-            x += w + 9; n += 1
-        y += 43
-    return card(y + 8, f'<text x="29" y="40" font-size="14" class="a type">$ cat skills.json</text>{rows}',
-        '.glow{animation:glow 5.3s ease-in-out infinite both}@keyframes glow{0%,24%,100%{opacity:0}10%{opacity:1}}')
+            w = len(s) * 7.6 + 36
+            if x + w > 812: x = 220; y += 38
+            rows += (f'<g class="in" style="animation-delay:{.2+k*.05:.2f}s"><path d="{notch(x, y, w, 30, 5)}" fill="{col}" fill-opacity=".1" stroke="{col}" stroke-opacity=".6" stroke-width="2"/>'
+                     f'<path class="glint" style="animation-delay:{k*.22:.2f}s" d="{notch(x, y, w, 30, 5)}" fill="{col}" fill-opacity=".28" stroke="{INK}" stroke-width="2"/>'
+                     f'{sprite(["##", "##"], x + 10, y + 12, 3, col)}<text x="{n(x+24)}" y="{y+20}" font-size="12.5" class="t">{e(s)}</text></g>')
+            x += w + 8; k += 1
+        y += 44
+    return card(y + 8, rows, '.glint{animation:glint 5.3s steps(2) infinite both}@keyframes glint{0%,24%,100%{opacity:0}10%{opacity:1}}',
+                "INVENTORY", f"{total} ITEMS EQUIPPED")
+
+
+def streaks(weeks):
+    days = [v for w in weeks for v in w]
+    best = run = 0
+    for v in days:
+        run = run + 1 if v else 0; best = max(best, run)
+    cur, tail = 0, days[:-1] if days and not days[-1] else days  # today may not be over yet
+    for v in reversed(tail):
+        if not v: break
+        cur += 1
+    return best, cur
 
 
 def main():
@@ -274,20 +432,32 @@ def main():
         img = Image.open(ROOT / CFG["avatar"]).convert("RGBA")
     if CFG.get("avatar_crop"):  # [left, top, right, bottom] in pixels, e.g. around the face
         img = img.crop(tuple(CFG["avatar_crop"]))
-    size = {}
+    size, color = {}, {}
     for r in u["repos"]:
-        for q in r["languages"]["edges"]: size[q["node"]["name"]] = size.get(q["node"]["name"], 0) + q["size"]
+        for q in r["languages"]["edges"]:
+            size[q["node"]["name"]] = size.get(q["node"]["name"], 0) + q["size"]; color[q["node"]["name"]] = q["node"]["color"]
+    langs = sorted(size, key=size.get, reverse=True)
+    tot = sum(size.values()) or 1
+    if langs:
+        levels = [(l, max(1, round(size[l] * 100 / tot)), color.get(l) or LANG_COLORS.get(l.lower(), PALETTE[i % 6])) for i, l in enumerate(langs)]
+    else:  # no repo data yet: use the languages from config, without percentages
+        levels = [(l, None, LANG_COLORS.get(l.lower(), PALETTE[i % 6])) for i, l in enumerate(CFG.get("skills", {}).get("Languages", []))] or [("Code", None, A)]
     cal = u["contributionsCollection"]["contributionCalendar"]
     weeks = [[d["contributionCount"] for d in w["contributionDays"]] for w in cal["weeks"]]
-    want = [n.lower() for n in CFG.get("projects", [])]
+    contrib = cal["totalContributions"]
+    level = int(math.sqrt(contrib / 4)) + 1  # XP curve: level L needs 4*L^2 contributions this year
+    lo, hi = 4 * (level - 1) ** 2, 4 * level ** 2
+    best, cur = streaks(weeks)
+    want = [x.lower() for x in CFG.get("projects", [])]
     by = {r["name"].lower(): r for r in u["repos"]}
-    chosen = [by[n] for n in want if n in by] or [r for r in u["repos"] if r["name"].lower() != u["login"].lower()]
+    chosen = [by[x] for x in want if x in by] or [r for r in u["repos"] if r["name"].lower() != u["login"].lower()]
     p = dict(sync=sync, login=u["login"], name=CFG.get("name") or u["name"] or u["login"], tagline=CFG.get("tagline") or u["bio"] or "Welcome to my profile",
-             status=CFG.get("status") or "Online", contact=CFG.get("contact") or f'github.com/{u["login"]}', langs=sorted(size, key=size.get, reverse=True),
+             status=CFG.get("status") or "Online", langs=langs, levels=levels,
              stars=sum(r["stargazerCount"] for r in u["repos"]), nrepos=u["repositories"]["totalCount"], followers=u["followers"]["totalCount"],
-             contrib=cal["totalContributions"], active=min(365, sum(d > 0 for w in weeks for d in w)), weeks=weeks, projects=chosen[:4])
+             contrib=contrib, level=level, next=hi, xpfrac=0 if sync else (contrib - lo) / (hi - lo), best=best, cur=cur,
+             active=min(365, sum(d > 0 for w in weeks for d in w)), weeks=weeks, projects=chosen[:4])
     out = ROOT / "assets"; out.mkdir(exist_ok=True)
-    cards = dict(header=header(p, img), scan=scan(p, img), activity=activity(p), projects=projects(p))
+    cards = dict(header=header(p, img), world=world(p, img), activity=activity(p), projects=projects(p))
     if CFG.get("skills"): cards["skills"] = skills()
     for name, svg in cards.items():
         (out / f"{name}.svg").write_text(svg, encoding="utf-8")
